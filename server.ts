@@ -68,12 +68,42 @@ db.update(gameTable).set({ status: 'cancelled' }).where(eq(gameTable.status, 'wa
     .then(() => console.log('🧹 DB cleaned: Stale lobbies cancelled.'))
     .catch((err: any) => console.error('DB Clean error:', err));
 
-const allowedOrigins = [
+function toOrigin(url?: string): string | null {
+    if (!url) return null;
+    try {
+        return new URL(url).origin;
+    } catch {
+        return null;
+    }
+}
+
+const allowedOrigins = [...new Set([
     'http://localhost:5173',
     'http://localhost:3000',
     'https://durak.minecanton209.pp.ua',
-    'https://durak.crushtalm.pp.ua'
-];
+    'https://durak.crushtalm.pp.ua',
+    toOrigin(process.env.APP_URL),
+    toOrigin(process.env.TG_APP_URL),
+].filter((origin): origin is string => origin !== null))];
+
+const isProduction = process.env.NODE_ENV === 'production';
+
+function isAllowedOrigin(origin: string): boolean {
+    if (allowedOrigins.includes(origin)) return true;
+    if (isProduction) return false;
+    try {
+        const { hostname, protocol } = new URL(origin);
+        return (protocol === 'http:' || protocol === 'https:')
+            && (hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1');
+    } catch {
+        return false;
+    }
+}
+
+function corsOrigin(origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void): void {
+    if (!origin || isAllowedOrigin(origin)) return callback(null, true);
+    callback(new Error('The CORS policy for this site does not allow access from the specified Origin.'), false);
+}
 
 if (process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY) {
     webpush.setVapidDetails(
@@ -90,7 +120,7 @@ const app = express();
 const server = http.createServer(app);
 const io = new socketIo(server, {
     cors: {
-        origin: allowedOrigins,
+        origin: corsOrigin,
         methods: ["GET", "POST"],
         credentials: true
     },
@@ -168,15 +198,7 @@ app.use(helmet({
 }) as any);
 
 app.use(cors({
-    origin: function (origin, callback) {
-        if (!origin) return callback(null, true);
-
-        if (allowedOrigins.indexOf(origin) === -1) {
-            const msg = 'The CORS policy for this site does not allow access from the specified Origin.';
-            return callback(new Error(msg), false);
-        }
-        return callback(null, true);
-    },
+    origin: corsOrigin,
     credentials: true
 }));
 
