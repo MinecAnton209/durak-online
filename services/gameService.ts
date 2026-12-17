@@ -328,19 +328,26 @@ function stopTurnTimer(game: any) {
     clearTimeout(game.turnTimer);
     game.turnTimer = null;
   }
+  game.turnTimerFor = null;
   game.turnDeadline = null;
 }
 
 function startTurnTimer(game: any) {
-  stopTurnTimer(game);
-
   // Lock the timer while the deal animation plays so the first turn can't time out.
   if (isDealingActive(game)) return;
 
   if (!game.settings.turnDuration || game.settings.turnDuration <= 0 || game.winner) return;
 
+  // Broadcasts happen on every state change. Keep the deadline of a turn that is
+  // already running, so reconnecting clients get the remaining time back
+  // instead of a fresh full turn.
+  if (game.turnTimer && game.turnTimerFor === game.turn && game.turnDeadline > Date.now()) return;
+
+  stopTurnTimer(game);
+
   const durationMs = game.settings.turnDuration * 1000 + 2000;
   game.turnDeadline = Date.now() + durationMs;
+  game.turnTimerFor = game.turn;
 
   game.turnTimer = setTimeout(() => {
     handleTurnTimeout(game);
