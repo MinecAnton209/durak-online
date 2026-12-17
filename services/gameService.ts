@@ -1,6 +1,6 @@
 import { eq, and, inArray, sql } from 'drizzle-orm';
 import db from '../db/drizzle.js';
-import { game, gameParticipant, user } from '../db/schema.ts';
+import { game as gameTable, gameParticipant, user } from '../db/schema.ts';
 import { createDeck, RANK_VALUES, getNextPlayerIndex, updateTurn, checkGameOver } from '../utils/gameLogic.js';
 import statsService from './statsService.js';
 import achievementService from './achievementService.js';
@@ -114,7 +114,7 @@ async function startGame(gameId: any) {
 
   try {
     await db
-      .update(game)
+      .update(gameTable)
       .set({
         start_time: game.startTime.toISOString(),
         game_type: gameType,
@@ -122,7 +122,7 @@ async function startGame(gameId: any) {
         status: 'in_progress',
         host_user_id: hostUserId
       })
-      .where(eq(game.id, game.id as any));
+      .where(eq(gameTable.id, game.id));
 
     await db.delete(gameParticipant).where(eq(gameParticipant.game_id, game.id));
 
@@ -181,40 +181,40 @@ function refillHands(game: any) {
   }
 }
 
-async function updateStatsAfterGame(game: any) {
-  stopTurnTimer(game);
-  if (game.isStatsUpdating) {
-    console.log(`[Stats] Update for game ${game.id} already in progress. Skipping.`);
+async function updateStatsAfterGame(room: any) {
+  stopTurnTimer(room);
+  if (room.isStatsUpdating) {
+    console.log(`[Stats] Update for game ${room.id} already in progress. Skipping.`);
     return;
   }
   // Skip non-durak games (poker) — they have their own endHand
-  if (game.gameType?.includes('poker')) return;
+  if (room.gameType?.includes('poker')) return;
   // Skip if missing critical fields (crash-safe)
-  if (!game.winner || !game.winner.winners || !game.winner.hasOwnProperty('loser')) return;
-  game.isStatsUpdating = true;
-  console.log(`[GAME END ${game.id}] Starting stats update.`);
+  if (!room.winner || !room.winner.winners || !room.winner.hasOwnProperty('loser')) return;
+  room.isStatsUpdating = true;
+  console.log(`[GAME END ${room.id}] Starting stats update.`);
 
   const endTime = new Date();
-  const durationSeconds = game.startTime
-    ? Math.round((endTime.getTime() - game.startTime.getTime()) / 1000)
+  const durationSeconds = room.startTime
+    ? Math.round((endTime.getTime() - room.startTime.getTime()) / 1000)
     : 0;
-  const hasBots = Object.values(game.players).some((p: any) => p?.isBot);
+  const hasBots = Object.values(room.players).some((p: any) => p?.isBot);
 
   try {
     await db.transaction(async (tx: any) => {
-      const { winners, loser } = game.winner;
+      const { winners, loser } = room.winner;
       const winnerDbIds = winners.filter((p: any) => p && !p.isGuest).map((p: any) => p.dbId!);
       const loserDbId = loser && !loser.isGuest ? loser.dbId : null;
 
       await tx
-        .update(game)
+        .update(gameTable)
         .set({
           end_time: endTime.toISOString(),
           duration_seconds: durationSeconds,
           winner_user_id: winnerDbIds.length > 0 ? winnerDbIds[0] : null,
           loser_user_id: loserDbId
         })
-        .where(eq(game.id, game.id as any));
+        .where(eq(gameTable.id, room.id));
 
       await statsService.incrementDailyCounter('games_played', tx);
 
@@ -226,7 +226,7 @@ async function updateStatsAfterGame(game: any) {
           await tx
             .update(gameParticipant)
             .set({ outcome, cards_at_end: player.cards.length })
-            .where(and(eq(gameParticipant.game_id, game.id), eq(gameParticipant.user_id, player.dbId)));
+            .where(and(eq(gameParticipant.game_id, room.id), eq(gameParticipant.user_id, player.dbId)));
 
           const userData = await tx
             .select({
@@ -243,7 +243,7 @@ async function updateStatsAfterGame(game: any) {
 
           const isWinner = outcome === 'win';
           const newWinStreak = isWinner ? (foundUser.win_streak || 0) + 1 : 0;
-          await achievementService.checkPostGameAchievements(game, player, foundUser, newWinStreak);
+          await achievementService.checkPostGameAchievements(room, player, foundUser, newWinStreak);
 
           const today = new Date().toISOString().slice(0, 10);
           const lastPlayed = foundUser.last_played_date;
@@ -268,13 +268,13 @@ async function updateStatsAfterGame(game: any) {
         }
       }
 
-      const betAmount = game.settings.betAmount || 0;
-      if (betAmount > 0 && game.bank > 0) {
-        const txWinners = game.winner.winners.filter((p: any) => p && !p.isGuest);
+      const betAmount = room.settings.betAmount || 0;
+      if (betAmount > 0 && room.bank > 0) {
+        const txWinners = room.winner.winners.filter((p: any) => p && !p.isGuest);
 
         if (txWinners.length > 0) {
-          const prizePerWinner = Math.floor(game.bank / txWinners.length);
-          console.log(`[Economy] Awarding ${prizePerWinner} coins to ${txWinners.length} winner(s) for game ${game.id}.`);
+          const prizePerWinner = Math.floor(room.bank / txWinners.length);
+          console.log(`[Economy] Awarding ${prizePerWinner} coins to ${txWinners.length} winner(s) for game ${room.id}.`);
           for (const winner of txWinners) {
             await tx
               .update(user)
@@ -282,9 +282,9 @@ async function updateStatsAfterGame(game: any) {
               .where(eq(user.id, winner.dbId));
           }
         } else {
-          console.log(`[Economy] No registered winners in game ${game.id}. Refunding bets.`);
+          console.log(`[Economy] No registered winners in game ${room.id}. Refunding bets.`);
 
-          const allRegisteredPlayers = Object.values(game.players).filter((p: any) => p && !p.isGuest);
+          const allRegisteredPlayers = Object.values(room.players).filter((p: any) => p && !p.isGuest);
 
           if (allRegisteredPlayers.length > 0) {
             await tx
@@ -308,17 +308,17 @@ async function updateStatsAfterGame(game: any) {
       }
 
       if (hasBots) {
-        console.log(`[Rating] Game ${game.id} had bots. Rating update skipped.`);
+        console.log(`[Rating] Game ${room.id} had bots. Rating update skipped.`);
       } else {
-        await ratingService.updateRatingsAfterGame(game, tx);
+        await ratingService.updateRatingsAfterGame(room, tx);
       }
     });
 
   } catch (error: any) {
-    console.error(`[GAME END ${game.id}] FATAL ERROR during stats update. Rolling back.`, error);
+    console.error(`[GAME END ${room.id}] FATAL ERROR during stats update. Rolling back.`, error);
   } finally {
-    if (game) {
-      game.isStatsUpdating = false;
+    if (room) {
+      room.isStatsUpdating = false;
     }
   }
 }
@@ -616,7 +616,7 @@ function handlePlayerDisconnect(socket: any, game: any) {
       const humanIds = game.playerOrder.filter((id: any) => game.players[id] && !game.players[id].isBot);
       if (humanIds.length === 0) {
         delete games[game.id];
-        db.update(game).set({ status: 'cancelled' }).where(eq(game.id, game.id as any)).catch(() => {});
+        db.update(gameTable).set({ status: 'cancelled' }).where(eq(gameTable.id, game.id)).catch(() => {});
         io.emit('lobbyExpired', { lobbyId: game.id });
         console.log(`[Lobby] Lobby ${game.id} has only bots and was deleted.`);
       } else {
@@ -645,7 +645,7 @@ function handlePlayerDisconnect(socket: any, game: any) {
       }
     } else {
       delete games[game.id];
-      db.update(game).set({ status: 'cancelled' }).where(eq(game.id, game.id as any)).catch(() => {});
+      db.update(gameTable).set({ status: 'cancelled' }).where(eq(gameTable.id, game.id)).catch(() => {});
       io.emit('lobbyExpired', { lobbyId: game.id });
       console.log(`[Lobby] Lobby ${game.id} is empty and was deleted.`);
     }

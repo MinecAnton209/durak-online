@@ -24,13 +24,13 @@ export default function registerGameHandlers(io: any, socket: any, sharedContext
 
     socket.on('startGame', async ({ gameId }: any) => {
         const sessionUser = socket.request.session?.user;
-        const game = (games as Record<string, any>)[gameId];
+        const room = (games as Record<string, any>)[gameId];
 
-        if (!game || !sessionUser || game.players[socket.id]?.dbId !== sessionUser.id || game.hostId !== socket.id) {
+        if (!room || !sessionUser || room.players[socket.id]?.dbId !== sessionUser.id || room.hostId !== socket.id) {
             return socket.emit('error', { i18nKey: 'error_not_host' });
         }
 
-        if (Object.keys(game.players).length < 2) {
+        if (Object.keys(room.players).length < 2) {
             return socket.emit('error', { i18nKey: 'error_not_enough_players' });
         }
 
