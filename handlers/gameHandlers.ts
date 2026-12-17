@@ -3,6 +3,7 @@ import { user, game, gameParticipant } from '../db/schema.ts';
 import { eq, and, sql } from 'drizzle-orm';
 import { validateCard } from '../utils/validation.js';
 import { RANK_VALUES, canBeat, getNextPlayerIndex, updateTurn, checkGameOver } from '../utils/gameLogic.js';
+import { findReconnectCandidate } from '../utils/reconnect.js';
 
 export default function registerGameHandlers(io: any, socket: any, sharedContext: any) {
     const {
@@ -250,22 +251,11 @@ export default function registerGameHandlers(io: any, socket: any, sharedContext
         const game = (games as Record<string, any>)[gameId];
         if (game.status !== 'in_progress') return socket.emit('reconnectFailed');
 
-        let oldPlayerSocketId = null;
-        let oldPlayerData = null;
-
-        for (const [socketId, player] of Object.entries(game.players)) {
-            const p = player as any;
-            if (p.disconnected) {
-                if (sessionUser && p.dbId === sessionUser.id) {
-                    oldPlayerSocketId = socketId; oldPlayerData = p; break;
-                }
-                if (!sessionUser && p.isGuest && p.deviceId === deviceId) {
-                    oldPlayerSocketId = socketId; oldPlayerData = p; break;
-                }
-            }
-        }
+        const oldPlayerSocketId = findReconnectCandidate(game.players, socket.id, sessionUser, deviceId);
+        const oldPlayerData = oldPlayerSocketId ? game.players[oldPlayerSocketId] : null;
 
         if (oldPlayerSocketId && oldPlayerData) {
+            io.sockets.sockets.get(oldPlayerSocketId)?.leave(gameId);
             const oldPlayerName = (oldPlayerData as any).name;
             clearTimeout((oldPlayerData as any).reconnectTimeout);
 
@@ -283,7 +273,7 @@ export default function registerGameHandlers(io: any, socket: any, sharedContext
             if (game.defenderId === oldPlayerSocketId) game.defenderId = newPlayerId;
             if (game.turn === oldPlayerSocketId) game.turn = newPlayerId;
 
-            delete game.players[oldPlayerSocketId];
+            if (oldPlayerSocketId !== newPlayerId) delete game.players[oldPlayerSocketId];
             socket.join(gameId);
 
             io.to(gameId).emit('playerReconnected', { playerId: newPlayerId, oldPlayerId: oldPlayerSocketId, name: oldPlayerName });
