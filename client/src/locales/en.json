@@ -244,6 +244,8 @@
   "edited_tag": "(edited)",
   "save_button": "Save",
   "cancel_button": "Cancel",
+  "close_button": "Close",
+  "copy_link": "Copy link",
   "edit_message": "Edit message",
   "delete_message": "Delete message",
   "delete_message_admin": "Delete (Admin)",

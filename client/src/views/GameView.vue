@@ -42,6 +42,11 @@ const isPlayerInGame = computed(() => gameStore.gameId === urlGameId && !!gameSt
 const isGameStarted = computed(() => gameStore.gameStatus === 'playing');
 const currentUrl = computed(() => window.location.href);
 
+const sheetOpen = ref(false);
+const handleLobbyKeydown = (e) => { if (e.key === 'Escape') sheetOpen.value = false; };
+const maxPlayers = computed(() => gameStore.settings?.maxPlayers || 2);
+const emptySeats = computed(() => Math.max(0, maxPlayers.value - gameStore.players.length));
+
 const timerProgress = ref(100);
 let timerInterval = null;
 
@@ -82,6 +87,7 @@ onMounted(async () => {
     await socketStore.connect();
   }
   checkRoomStatus();
+  window.addEventListener('keydown', handleLobbyKeydown);
 
   socketStore.socket?.on('error', handleSocketError);
   socketStore.socket?.on('kicked', (data) => {
@@ -91,6 +97,7 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+  window.removeEventListener('keydown', handleLobbyKeydown);
   if (timerInterval) clearInterval(timerInterval);
   socketStore.socket?.off('error', handleSocketError);
   socketStore.socket?.off('kicked');
@@ -290,228 +297,268 @@ const addBot = () => {
   <div
     class="h-[100dvh] w-full flex flex-col relative overflow-hidden font-sans bg-background select-none touch-manipulation">
 
-    <div v-if="!isGameStarted" class="flex-1 flex items-center justify-center p-3 md:p-4 overflow-y-auto">
-      <div
-        class="w-full max-w-xl bg-surface/95 backdrop-blur-sm rounded-3xl shadow-2xl border border-white/5 p-5 md:p-8 animate-fade-in text-on-surface my-auto">
+    <div v-if="!isGameStarted" class="relative flex min-h-0 flex-1 flex-col overflow-hidden">
 
-        <div class="text-center mb-5">
-          <div class="flex items-center justify-center gap-2 mb-1">
-            <div class="h-px flex-1 bg-outline/20 max-w-12"></div>
-            <span class="text-[10px] font-bold text-on-surface-variant uppercase tracking-[0.2em]">{{ $t('room_label') }}</span>
-            <div class="h-px flex-1 bg-outline/20 max-w-12"></div>
-          </div>
-          <h1 class="text-3xl md:text-4xl font-bold font-mono tracking-[0.15em] uppercase"
-            :class="errorMessage ? 'text-error' : 'text-primary'"
-          >{{ urlGameId }}</h1>
+      <header class="relative z-20 flex items-center justify-between px-3 pb-1 pt-3">
+        <div class="flex items-center gap-2">
+          <button @click="gameStore.leaveGame"
+            class="flex h-11 w-11 items-center justify-center rounded-full border border-white/10 bg-white/5 text-white/80 transition hover:bg-white/10 hover:text-white active:scale-90 focus-visible:outline-2 focus-visible:outline-primary"
+            :aria-label="$t('leave_lobby')">
+            <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7" />
+            </svg>
+          </button>
+          <span class="font-mono text-xl font-bold uppercase tracking-[0.25em] text-primary md:text-2xl">{{ urlGameId }}</span>
+        </div>
+        <div class="flex items-center gap-2">
+          <button v-if="authStore.isAuthenticated" @click="openFriendsList"
+            class="flex h-11 w-11 items-center justify-center rounded-full border border-white/10 bg-white/5 text-white/80 transition hover:bg-white/10 hover:text-white active:scale-90 focus-visible:outline-2 focus-visible:outline-primary"
+            :aria-label="$t('invite_button')">
+            <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18 9v3m0 0v3m0-3h3m-3 0h-3m-2-5a4 4 0 11-8 0 4 4 0 018 0zM3 20a6 6 0 0112 0v1H3v-1z" />
+            </svg>
+          </button>
+          <button @click="copyLink"
+            class="flex h-11 w-11 items-center justify-center rounded-full border border-white/10 bg-white/5 text-white/80 transition hover:bg-white/10 hover:text-white active:scale-90 focus-visible:outline-2 focus-visible:outline-primary"
+            :aria-label="$t('copy_link')">
+            <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.19 8.688a4.5 4.5 0 011.242 7.244l-4.5 4.5a4.5 4.5 0 01-6.364-6.364l1.757-1.757m13.35-.622l1.757-1.757a4.5 4.5 0 00-6.364-6.364l-4.5 4.5a4.5 4.5 0 001.242 7.244" />
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <main class="relative z-10 flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-6 py-4">
+        <div class="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
+          <span class="suit-float suit-1">♠</span>
+          <span class="suit-float suit-2">♥</span>
+          <span class="suit-float suit-3">♦</span>
+          <span class="suit-float suit-4">♣</span>
         </div>
 
-        <div v-if="errorMessage" class="text-center py-8">
-          <div class="text-5xl mb-4">😞</div>
-          <p class="text-error font-bold text-base mb-1">{{ errorMessage }}</p>
-          <p class="text-on-surface-variant text-xs mb-5">{{ $t('error_lobby_not_found') }}</p>
+        <div v-if="errorMessage" class="relative text-center">
+          <p class="mb-1 text-base font-bold text-error">{{ errorMessage }}</p>
+          <p class="mb-5 text-xs text-on-surface-variant">{{ $t('error_lobby_not_found') }}</p>
           <router-link to="/"
-            class="inline-block bg-primary hover:bg-[#00A891] text-on-primary font-bold py-2.5 px-8 rounded-xl transition-all active:scale-95 shadow-lg shadow-primary/20">
+            class="inline-block rounded-xl bg-primary px-8 py-2.5 font-bold text-on-primary shadow-lg shadow-primary/20 transition hover:bg-[#00A891] active:scale-95">
             ← {{ $t('go_home') }}
           </router-link>
         </div>
 
-        <div v-else-if="isLoading" class="flex justify-center py-10">
+        <div v-else-if="isLoading" class="relative flex justify-center py-10">
           <ShufflingLoader />
         </div>
 
-        <div v-else class="flex flex-col gap-4">
-
-          <!-- Settings card -->
-          <div class="bg-black/20 rounded-2xl border border-white/5 p-4">
-            <div class="flex items-center gap-1.5 mb-3">
-              <svg class="w-3.5 h-3.5 text-primary shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.066-2.573c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/>
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
-              </svg>
-              <span class="text-[10px] font-bold text-on-surface-variant uppercase tracking-wider">{{ $t('settings_title') }}</span>
-              <div class="flex-grow border-t border-outline/20"></div>
-            </div>
-
-            <div class="flex flex-wrap gap-x-5 gap-y-2.5">
-              <div class="flex items-center gap-2">
-                <span class="text-base">{{ gameStore.settings?.gameMode === 'perevodnoy' ? '🔄' : '⬇️' }}</span>
-                <div>
-                  <div class="text-[10px] text-on-surface-variant/60">{{ $t('game_mode_label') }}</div>
-                  <span class="font-bold text-sm text-primary">{{ $t('game_mode_' + (gameStore.settings?.gameMode || 'podkidnoy')) }}</span>
-                </div>
-              </div>
-              <div class="flex items-center gap-2">
-                <span class="text-base">👥</span>
-                <div>
-                  <div class="text-[10px] text-on-surface-variant/60">{{ $t('players_count_label') }}</div>
-                  <span v-if="gameStore.isHost" class="text-sm font-bold text-white">
-                    <select @change="updateSettings" v-model="localMaxPlayers"
-                      class="bg-black/40 border border-outline/30 rounded-lg px-2 py-0.5 text-sm text-white outline-none cursor-pointer appearance-none font-bold">
-                      <option :value="2" class="bg-surface">2</option>
-                      <option :value="3" class="bg-surface">3</option>
-                      <option :value="4" class="bg-surface">4</option>
-                    </select>
-                  </span>
-                  <span v-else class="font-bold text-sm text-white">{{ gameStore.settings?.maxPlayers || 2 }}</span>
-                </div>
-              </div>
-              <div class="flex items-center gap-2">
-                <span class="text-base">🃏</span>
-                <div>
-                  <div class="text-[10px] text-on-surface-variant/60">{{ $t('deck_size_label') }}</div>
-                  <span v-if="gameStore.isHost" class="text-sm font-bold text-white">
-                    <select @change="updateSettings" v-model="localDeckSize"
-                      class="bg-black/40 border border-outline/30 rounded-lg px-2 py-0.5 text-sm text-white outline-none cursor-pointer appearance-none font-bold">
-                      <option :value="24" class="bg-surface">24</option>
-                      <option :value="36" class="bg-surface">36</option>
-                      <option :value="52" class="bg-surface">52</option>
-                    </select>
-                  </span>
-                  <span v-else class="font-bold text-sm text-white">{{ gameStore.settings?.deckSize || 36 }}</span>
-                </div>
-              </div>
-              <div class="flex items-center gap-2">
-                <span class="text-base">⏱️</span>
-                <div>
-                  <div class="text-[10px] text-on-surface-variant/60">{{ $t('time_limit_label') }}</div>
-                  <span v-if="gameStore.isHost" class="text-sm font-bold text-white">
-                    <select @change="updateSettings" v-model="localTurnDuration"
-                      class="bg-black/40 border border-outline/30 rounded-lg px-2 py-0.5 text-sm text-white outline-none cursor-pointer appearance-none font-bold">
-                      <option :value="15" class="bg-surface">{{ $t('time_15s') }}</option>
-                      <option :value="30" class="bg-surface">{{ $t('time_30s') }}</option>
-                      <option :value="60" class="bg-surface">{{ $t('time_60s') }}</option>
-                      <option :value="0" class="bg-surface">{{ $t('time_unlimited') }}</option>
-                    </select>
-                  </span>
-                  <span v-else class="font-bold text-sm text-white">
-                    {{ gameStore.settings?.turnDuration === 0 ? '∞' : (gameStore.settings?.turnDuration || 60) + 's' }}
-                  </span>
-                </div>
-              </div>
-              <div v-if="gameStore.settings?.betAmount > 0" class="flex items-center gap-2">
-                <span class="text-base">💰</span>
-                <div>
-                  <div class="text-[10px] text-on-surface-variant/60">{{ $t('bet_amount_label') }}</div>
-                  <span class="font-bold text-sm text-primary">{{ gameStore.settings?.betAmount }}</span>
-                </div>
-              </div>
-            </div>
-
-            <!-- Bot slot (host only) -->
-            <div v-if="gameStore.isHost && gameStore.players.length < localMaxPlayers"
-              class="mt-3 pt-3 border-t border-white/5">
-              <div class="flex gap-2">
-                <select v-model="botDifficulty" class="bg-black/40 text-white text-xs rounded-xl px-3 py-2 outline-none flex-1 border border-outline/20 cursor-pointer appearance-none">
-                  <option value="child">👶 Child</option>
-                  <option value="beginner">🤡 Beginner</option>
-                  <option value="easy">🤖 Easy</option>
-                  <option value="medium">😐 Medium</option>
-                  <option value="hard">😎 Hard</option>
-                  <option value="impossible">🦾 Impossible</option>
-                </select>
-                <button @click="addBot"
-                  class="bg-primary/10 text-primary border border-primary/30 font-bold text-xs px-4 rounded-xl hover:bg-primary/20 transition-all active:scale-95 flex items-center gap-1">
-                  <span>+</span> {{ $t('friends_add') }} Bot
-                </button>
-              </div>
-            </div>
+        <template v-else>
+          <div class="wait-fan relative mb-6 h-24 w-44" aria-hidden="true">
+            <div class="wait-card wait-card-1"></div>
+            <div class="wait-card wait-card-2"></div>
+            <div class="wait-card wait-card-3"></div>
           </div>
 
-          <!-- Invite link -->
-          <div class="flex gap-2">
-            <div class="relative flex-1">
-              <input type="text" :value="currentUrl" readonly
-                class="w-full bg-black/20 border border-outline/30 rounded-xl px-3.5 py-2.5 text-white text-xs md:text-sm truncate focus:outline-none">
-            </div>
-            <button @click="copyLink"
-              class="bg-black/20 border border-outline/30 px-3.5 rounded-xl hover:bg-white/10 text-white transition-all active:scale-90 flex items-center"
-              :title="$t('link_copied')">📋</button>
-            <button v-if="authStore.isAuthenticated" @click="openFriendsList"
-              class="bg-black/20 border border-outline/30 px-3.5 rounded-xl hover:bg-white/10 text-white transition-all active:scale-90 flex items-center gap-1.5 text-xs font-bold whitespace-nowrap">
-              👥 {{ $t('invite_button') }}
-            </button>
+          <h1 class="relative text-center text-2xl font-extrabold tracking-tight text-white md:text-3xl">
+            {{ $t('waiting_for_others') }}<span class="waiting-dots" aria-hidden="true"><span>.</span><span>.</span><span>.</span></span>
+          </h1>
+          <p class="relative mt-1 text-sm text-on-surface-variant">
+            {{ gameStore.players.length }} / {{ maxPlayers }}
+          </p>
+
+          <div class="relative mt-6 flex max-w-xs flex-wrap items-center justify-center gap-3">
+            <TransitionGroup name="seat">
+              <div v-for="p in gameStore.players" :key="p.id"
+                class="seat relative flex h-12 w-12 items-center justify-center rounded-full border text-sm font-bold"
+                :class="p.id === gameStore.hostId
+                  ? 'border-primary/60 bg-primary/15 text-primary'
+                  : (p.isBot ? 'border-cyan-400/30 bg-cyan-400/10 text-cyan-300' : 'border-white/15 bg-white/5 text-white')">
+                <span v-if="p.isBot" aria-hidden="true">🤖</span>
+                <span v-else>{{ p.name[0] }}</span>
+                <span v-if="p.id === gameStore.hostId" class="absolute -right-1 -top-1 text-[11px]" aria-hidden="true">👑</span>
+                <span v-if="p.id === gameStore.playerId"
+                  class="absolute -bottom-1 left-1/2 -translate-x-1/2 rounded-full bg-primary px-1.5 text-[8px] font-bold uppercase text-on-primary">
+                  {{ $t('you_label') }}
+                </span>
+              </div>
+            </TransitionGroup>
+            <div v-for="n in emptySeats" :key="'empty-' + n"
+              class="seat-empty flex h-12 w-12 items-center justify-center rounded-full border border-dashed border-white/15 text-lg text-white/25"
+              aria-hidden="true">+</div>
           </div>
+        </template>
+      </main>
 
-          <!-- Players list -->
-          <div>
-            <div class="flex items-center gap-1.5 mb-2.5">
-              <svg class="w-3.5 h-3.5 text-on-surface-variant/60 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/>
-              </svg>
-              <span class="text-[10px] font-bold text-on-surface-variant uppercase tracking-wider">{{ $t('players_count_label') }}</span>
-              <span class="text-[10px] text-on-surface-variant/60">({{ gameStore.players.length }}/{{ gameStore.settings?.maxPlayers || '?' }})</span>
-              <div class="flex-grow border-t border-outline/20"></div>
-            </div>
-            <ul class="space-y-1.5">
-              <li v-for="p in gameStore.players" :key="p.id"
-                class="flex items-center justify-between bg-black/20 p-2.5 rounded-xl border transition-colors group"
-                :class="p.id === gameStore.hostId ? 'border-primary/20' : 'border-white/5 hover:border-white/10'">
+      <div v-if="!isLoading && !errorMessage" class="relative z-20 w-full px-4 pb-1">
+        <div class="mx-auto flex w-full max-w-sm flex-col items-center gap-2">
+          <button v-if="gameStore.isHost" @click="startGame" :disabled="gameStore.players.length < 2"
+            class="w-full rounded-2xl bg-primary py-3.5 font-bold text-on-primary shadow-lg shadow-primary/20 transition hover:bg-[#00A891] hover:shadow-primary/40 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+            {{ $t('start_game_button') }}
+          </button>
+          <p v-else class="py-2 text-center text-xs text-on-surface-variant">{{ $t('waiting_for_host') }}</p>
 
-                <div class="flex items-center gap-2.5 min-w-0">
-                  <div
-                    class="w-9 h-9 rounded-full flex items-center justify-center font-bold text-sm shrink-0 border"
-                    :class="p.id === gameStore.hostId ? 'bg-primary/20 text-primary border-primary/30' : (p.isBot ? 'bg-cyan-500/10 text-cyan-400 border-cyan-500/20' : 'bg-white/5 text-white border-white/10')">
-                    <span v-if="p.isBot">🤖</span>
-                    <span v-else-if="p.id === gameStore.hostId">👑</span>
-                    <span v-else>{{ p.name[0] }}</span>
-                  </div>
-                  <div class="flex flex-col min-w-0">
-                    <div class="flex items-center gap-1.5">
-                      <span class="text-sm font-medium truncate" :class="p.isBot ? 'text-cyan-400' : (p.id === gameStore.hostId ? 'text-primary' : 'text-white')">
-                        {{ p.name }}
-                      </span>
-                      <svg v-if="p.isVerified" class="w-3 h-3 text-blue-400 shrink-0" viewBox="0 0 24 24" fill="currentColor">
-                        <path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-                      </svg>
-                      <span v-if="p.streak > 3" class="text-[10px] text-orange-500 font-bold bg-orange-500/10 px-1 rounded border border-orange-500/20 shrink-0">🔥{{ p.streak }}</span>
-                    </div>
-                    <div class="flex items-center gap-1.5">
-                      <span v-if="p.id === gameStore.playerId" class="text-[10px] text-primary">{{ $t('you_label') }}</span>
-                      <span v-if="p.id === gameStore.hostId && p.id !== gameStore.playerId" class="text-[10px] text-primary/60">{{ $t('tooltip_host') }}</span>
-                      <span v-if="p.isBot" class="text-[10px] text-cyan-400/60">Bot</span>
-                    </div>
-                  </div>
-                </div>
-
-                <div class="flex items-center gap-1.5">
-                  <button v-if="p.id !== gameStore.playerId && authStore.isAuthenticated && !p.isBot"
-                    @click="openAddFriend(p.name)"
-                    class="w-7 h-7 rounded-lg bg-white/5 opacity-0 group-hover:opacity-100 hover:bg-primary hover:text-white text-on-surface-variant flex items-center justify-center transition-all"
-                    :title="$t('tooltip_add_friend')">
-                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18 9v3m0 0v3m0-3h3m-3 0h-3m-2-5a4 4 0 11-8 0 4 4 0 018 0zM3 20a6 6 0 0112 0v1H3v-1z"/>
-                    </svg>
-                  </button>
-                  <button v-if="gameStore.isHost && p.id !== gameStore.playerId" @click="kickPlayer(p.id)"
-                    class="w-7 h-7 rounded-lg bg-white/5 opacity-0 group-hover:opacity-100 hover:bg-error/20 text-error flex items-center justify-center transition-all"
-                    :title="$t('kick_player')">
-                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>
-                    </svg>
-                  </button>
-                </div>
-              </li>
-            </ul>
-          </div>
-
-          <!-- Actions -->
-          <div class="flex flex-col gap-2 mt-1">
-            <button v-if="gameStore.isHost" @click="startGame" :disabled="gameStore.players.length < 2"
-              class="w-full bg-primary hover:bg-[#00A891] text-on-primary font-bold py-3.5 rounded-2xl shadow-lg shadow-primary/20 hover:shadow-primary/40 transition-all disabled:opacity-40 disabled:cursor-not-allowed active:scale-[0.98] flex items-center justify-center gap-2">
-              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"/>
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
-              </svg>
-              {{ $t('start_game_button') }}
-            </button>
-            <p v-else-if="gameStore.players.length > 0" class="text-center text-xs text-white/40 animate-pulse py-1">{{ $t('waiting_for_host') }}</p>
-            <button @click="gameStore.leaveGame"
-              class="w-full bg-black/20 border border-outline/30 text-on-surface-variant hover:bg-white/5 hover:text-white font-bold py-3 rounded-xl transition-all active:scale-[0.98]">
-              {{ $t('leave_lobby') }}
-            </button>
-          </div>
+          <button @click="sheetOpen = !sheetOpen" :aria-expanded="sheetOpen" aria-controls="lobby-sheet"
+            class="flex h-11 w-11 items-center justify-center rounded-full text-white/60 transition hover:bg-white/5 hover:text-white active:scale-90 focus-visible:outline-2 focus-visible:outline-primary"
+            :aria-label="$t('settings_title')">
+            <svg class="h-5 w-5 transition-transform duration-300" :class="{ 'rotate-180': sheetOpen }"
+              fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 15l7-7 7 7" />
+            </svg>
+          </button>
         </div>
       </div>
+
+      <Transition name="sheet">
+        <section v-if="sheetOpen && !isLoading && !errorMessage" id="lobby-sheet"
+          class="absolute bottom-0 left-0 right-0 z-40 mx-auto max-h-[82dvh] w-full max-w-xl overflow-y-auto rounded-t-3xl border-t border-white/10 bg-surface/95 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl backdrop-blur-md">
+          <div class="mx-auto mb-4 h-1 w-10 rounded-full bg-white/20"></div>
+
+          <div class="mb-3 flex items-center gap-2">
+            <h2 class="text-[10px] font-bold uppercase tracking-wider text-on-surface-variant">{{ $t('settings_title') }}</h2>
+            <div class="flex-1 border-t border-outline/20"></div>
+            <button @click="sheetOpen = false"
+              class="flex h-11 w-11 items-center justify-center rounded-lg text-on-surface-variant transition hover:bg-white/10 hover:text-white active:scale-90 focus-visible:outline-2 focus-visible:outline-primary"
+              :aria-label="$t('close_button')">
+              <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                <path stroke-linecap="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+              </svg>
+            </button>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2">
+            <div class="rounded-xl border border-white/5 bg-black/20 p-2.5">
+              <div class="text-[10px] text-on-surface-variant">{{ $t('game_mode_label') }}</div>
+              <div class="text-sm font-bold text-primary">{{ $t('game_mode_' + (gameStore.settings?.gameMode || 'podkidnoy')) }}</div>
+            </div>
+            <label class="rounded-xl border border-white/5 bg-black/20 p-2.5">
+              <span class="block text-[10px] text-on-surface-variant">{{ $t('players_count_label') }}</span>
+              <select v-if="gameStore.isHost" @change="updateSettings" v-model="localMaxPlayers"
+                class="mt-0.5 w-full cursor-pointer appearance-none rounded-lg border border-outline/30 bg-black/40 px-2 py-0.5 text-sm font-bold text-white outline-none focus-visible:outline-2 focus-visible:outline-primary">
+                <option :value="2" class="bg-surface">2</option>
+                <option :value="3" class="bg-surface">3</option>
+                <option :value="4" class="bg-surface">4</option>
+              </select>
+              <span v-else class="text-sm font-bold text-white">{{ gameStore.settings?.maxPlayers || 2 }}</span>
+            </label>
+            <label class="rounded-xl border border-white/5 bg-black/20 p-2.5">
+              <span class="block text-[10px] text-on-surface-variant">{{ $t('deck_size_label') }}</span>
+              <select v-if="gameStore.isHost" @change="updateSettings" v-model="localDeckSize"
+                class="mt-0.5 w-full cursor-pointer appearance-none rounded-lg border border-outline/30 bg-black/40 px-2 py-0.5 text-sm font-bold text-white outline-none focus-visible:outline-2 focus-visible:outline-primary">
+                <option :value="24" class="bg-surface">24</option>
+                <option :value="36" class="bg-surface">36</option>
+                <option :value="52" class="bg-surface">52</option>
+              </select>
+              <span v-else class="text-sm font-bold text-white">{{ gameStore.settings?.deckSize || 36 }}</span>
+            </label>
+            <label class="rounded-xl border border-white/5 bg-black/20 p-2.5">
+              <span class="block text-[10px] text-on-surface-variant">{{ $t('time_limit_label') }}</span>
+              <select v-if="gameStore.isHost" @change="updateSettings" v-model="localTurnDuration"
+                class="mt-0.5 w-full cursor-pointer appearance-none rounded-lg border border-outline/30 bg-black/40 px-2 py-0.5 text-sm font-bold text-white outline-none focus-visible:outline-2 focus-visible:outline-primary">
+                <option :value="15" class="bg-surface">{{ $t('time_15s') }}</option>
+                <option :value="30" class="bg-surface">{{ $t('time_30s') }}</option>
+                <option :value="60" class="bg-surface">{{ $t('time_60s') }}</option>
+                <option :value="0" class="bg-surface">{{ $t('time_unlimited') }}</option>
+              </select>
+              <span v-else class="text-sm font-bold text-white">
+                {{ gameStore.settings?.turnDuration === 0 ? '∞' : (gameStore.settings?.turnDuration || 60) + 's' }}
+              </span>
+            </label>
+            <div v-if="gameStore.settings?.betAmount > 0" class="rounded-xl border border-white/5 bg-black/20 p-2.5">
+              <div class="text-[10px] text-on-surface-variant">{{ $t('bet_amount_label') }}</div>
+              <div class="text-sm font-bold text-primary">{{ gameStore.settings?.betAmount }}</div>
+            </div>
+          </div>
+
+          <div v-if="gameStore.isHost && gameStore.players.length < localMaxPlayers"
+            class="mt-3 rounded-xl border border-white/5 bg-black/20 p-2.5">
+            <div class="flex gap-2">
+              <label class="flex min-w-0 flex-1 items-center gap-2">
+                <span class="shrink-0 text-[10px] uppercase text-on-surface-variant">Bot</span>
+                <select v-model="botDifficulty"
+                  class="min-w-0 flex-1 cursor-pointer appearance-none rounded-xl border border-outline/20 bg-black/40 px-3 py-2 text-xs text-white outline-none focus-visible:outline-2 focus-visible:outline-primary">
+                <option value="child">Child</option>
+                <option value="beginner">Beginner</option>
+                <option value="easy">Easy</option>
+                <option value="medium">Medium</option>
+                <option value="hard">Hard</option>
+                <option value="impossible">Impossible</option>
+                </select>
+              </label>
+              <button @click="addBot"
+                class="flex min-h-11 items-center gap-1 rounded-xl border border-primary/30 bg-primary/10 px-4 text-xs font-bold text-primary transition hover:bg-primary/20 active:scale-95">
+                <span aria-hidden="true">+</span> Bot
+              </button>
+            </div>
+          </div>
+
+          <div class="mt-3 flex gap-2">
+            <input type="text" :value="currentUrl" readonly :aria-label="$t('copy_link')"
+              class="min-h-11 w-full min-w-0 flex-1 truncate rounded-xl border border-outline/30 bg-black/20 px-3.5 text-xs text-white focus:outline-none md:text-sm">
+            <button @click="copyLink"
+              class="flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-outline/30 bg-black/20 px-3 transition hover:bg-white/10 active:scale-90"
+              :aria-label="$t('invite_button')">
+              <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.19 8.688a4.5 4.5 0 011.242 7.244l-4.5 4.5a4.5 4.5 0 01-6.364-6.364l1.757-1.757m13.35-.622l1.757-1.757a4.5 4.5 0 00-6.364-6.364l-4.5 4.5a4.5 4.5 0 001.242 7.244" />
+              </svg>
+            </button>
+            <button v-if="authStore.isAuthenticated" @click="openFriendsList"
+              class="flex min-h-11 items-center gap-1.5 whitespace-nowrap rounded-xl border border-outline/30 bg-black/20 px-3.5 text-xs font-bold text-white transition hover:bg-white/10 active:scale-90">
+              {{ $t('invite_button') }}
+            </button>
+          </div>
+
+          <ul class="mt-3 space-y-1.5">
+            <li v-for="p in gameStore.players" :key="p.id"
+              class="group flex items-center justify-between rounded-xl border bg-black/20 p-2.5 transition-colors"
+              :class="p.id === gameStore.hostId ? 'border-primary/20' : 'border-white/5 hover:border-white/10'">
+
+              <div class="flex min-w-0 items-center gap-2.5">
+                <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border text-sm font-bold"
+                  :class="p.id === gameStore.hostId ? 'border-primary/30 bg-primary/20 text-primary' : (p.isBot ? 'border-cyan-500/20 bg-cyan-500/10 text-cyan-400' : 'border-white/10 bg-white/5 text-white')">
+                  <span v-if="p.isBot">🤖</span>
+                  <span v-else-if="p.id === gameStore.hostId">👑</span>
+                  <span v-else>{{ p.name[0] }}</span>
+                </div>
+                <div class="flex min-w-0 flex-col">
+                  <div class="flex items-center gap-1.5">
+                    <span class="truncate text-sm font-medium"
+                      :class="p.isBot ? 'text-cyan-400' : (p.id === gameStore.hostId ? 'text-primary' : 'text-white')">{{ p.name }}</span>
+                    <svg v-if="p.isVerified" class="h-3 w-3 shrink-0 text-blue-400" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                      <path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                    </svg>
+                    <span v-if="p.streak > 3" class="shrink-0 rounded border border-orange-500/20 bg-orange-500/10 px-1 text-[10px] font-bold text-orange-500">🔥{{ p.streak }}</span>
+                  </div>
+                  <div class="flex items-center gap-1.5">
+                    <span v-if="p.id === gameStore.playerId" class="text-[10px] text-primary">{{ $t('you_label') }}</span>
+                    <span v-if="p.id === gameStore.hostId && p.id !== gameStore.playerId" class="text-[10px] text-primary/60">{{ $t('tooltip_host') }}</span>
+                    <span v-if="p.isBot" class="text-[10px] text-cyan-400/60">Bot</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="flex items-center gap-1.5">
+                <button v-if="p.id !== gameStore.playerId && authStore.isAuthenticated && !p.isBot"
+                  @click="openAddFriend(p.name)"
+                  class="flex h-11 w-11 items-center justify-center rounded-lg bg-white/5 text-on-surface-variant transition hover:bg-primary hover:text-white active:scale-90 md:h-8 md:w-8 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100"
+                  :title="$t('tooltip_add_friend')" :aria-label="$t('tooltip_add_friend')">
+                  <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18 9v3m0 0v3m0-3h3m-3 0h-3m-2-5a4 4 0 11-8 0 4 4 0 018 0zM3 20a6 6 0 0112 0v1H3v-1z" />
+                  </svg>
+                </button>
+                <button v-if="gameStore.isHost && p.id !== gameStore.playerId" @click="kickPlayer(p.id)"
+                  class="flex h-11 w-11 items-center justify-center rounded-lg bg-white/5 text-error transition hover:bg-error/20 active:scale-90 md:h-8 md:w-8 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100"
+                  :title="$t('kick_player')" :aria-label="$t('kick_player')">
+                  <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                  </svg>
+                </button>
+              </div>
+            </li>
+          </ul>
+
+          <button @click="gameStore.leaveGame"
+            class="mt-3 min-h-11 w-full rounded-xl border border-outline/30 bg-black/20 py-3 font-bold text-on-surface-variant transition hover:bg-white/5 hover:text-white active:scale-[0.98]">
+            {{ $t('leave_lobby') }}
+          </button>
+        </section>
+      </Transition>
     </div>
 
     <div v-else class="flex flex-col h-full w-full relative">
@@ -714,5 +761,198 @@ const addBot = () => {
 .opp-cards-leave-to {
   opacity: 0;
   transform: scale(0);
+}
+
+.wait-fan {
+  perspective: 600px;
+}
+
+.wait-card {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  height: 84px;
+  width: 58px;
+  margin-left: -29px;
+  margin-top: -42px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: linear-gradient(155deg, #3b4148 0%, #23262b 70%);
+  box-shadow: 0 12px 24px rgba(0, 0, 0, 0.35);
+  transition: transform 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
+  animation: deal-in 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+
+.wait-card::after {
+  content: '';
+  position: absolute;
+  inset: 6px;
+  border-radius: 4px;
+  border: 1px solid rgba(0, 191, 165, 0.25);
+  background: repeating-linear-gradient(45deg, transparent 0 5px, rgba(0, 191, 165, 0.12) 5px 6px);
+}
+
+.wait-card-1 {
+  transform: rotate(-14deg) translate(-20px, 4px);
+  animation-delay: 0.05s;
+}
+
+.wait-card-2 {
+  z-index: 2;
+  animation-delay: 0.15s;
+}
+
+.wait-card-3 {
+  transform: rotate(14deg) translate(20px, 4px);
+  animation-delay: 0.25s;
+}
+
+.wait-fan:hover .wait-card-1 {
+  transform: rotate(-22deg) translate(-30px, 4px);
+}
+
+.wait-fan:hover .wait-card-3 {
+  transform: rotate(22deg) translate(30px, 4px);
+}
+
+@keyframes deal-in {
+  from {
+    opacity: 0;
+    transform: translateY(-40px) rotate(0deg) scale(0.9);
+  }
+}
+
+.suit-float {
+  position: absolute;
+  font-size: 64px;
+  color: rgba(255, 255, 255, 0.045);
+  user-select: none;
+  animation: suit-in 0.9s ease-out both;
+}
+
+.suit-1 {
+  left: 8%;
+  top: 18%;
+  animation-delay: 0.1s;
+}
+
+.suit-2 {
+  right: 10%;
+  top: 26%;
+  font-size: 48px;
+  animation-delay: 0.2s;
+}
+
+.suit-3 {
+  left: 16%;
+  bottom: 18%;
+  font-size: 40px;
+  animation-delay: 0.3s;
+}
+
+.suit-4 {
+  right: 14%;
+  bottom: 12%;
+  font-size: 56px;
+  animation-delay: 0.4s;
+}
+
+@keyframes suit-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.96);
+  }
+}
+
+.waiting-dots span {
+  animation: dot-blink 1.4s infinite;
+}
+
+.waiting-dots span:nth-child(2) {
+  animation-delay: 0.2s;
+}
+
+.waiting-dots span:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+@keyframes dot-blink {
+
+  0%,
+  60%,
+  100% {
+    opacity: 0.25;
+  }
+
+  30% {
+    opacity: 1;
+  }
+}
+
+.seat-enter-active {
+  transition: transform 0.4s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.3s;
+}
+
+.seat-leave-active {
+  position: absolute;
+  transition: transform 0.25s ease-in, opacity 0.25s;
+}
+
+.seat-enter-from,
+.seat-leave-to {
+  opacity: 0;
+  transform: scale(0.4);
+}
+
+.seat-move {
+  transition: transform 0.35s ease;
+}
+
+.seat-empty {
+  animation: seat-breathe 2.4s ease-in-out 2;
+}
+
+@keyframes seat-breathe {
+
+  0%,
+  100% {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+
+  50% {
+    opacity: 0.95;
+    transform: scale(1.06);
+  }
+}
+
+.sheet-enter-active,
+.sheet-leave-active {
+  transition: transform 0.32s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.25s;
+}
+
+.sheet-enter-from,
+.sheet-leave-to {
+  transform: translateY(100%);
+  opacity: 0.5;
+}
+
+@media (prefers-reduced-motion: reduce) {
+
+  .wait-card,
+  .suit-float,
+  .seat-empty,
+  .waiting-dots span {
+    animation: none !important;
+  }
+
+  .wait-card,
+  .seat-enter-active,
+  .seat-leave-active,
+  .seat-move,
+  .sheet-enter-active,
+  .sheet-leave-active {
+    transition: none !important;
+  }
 }
 </style>

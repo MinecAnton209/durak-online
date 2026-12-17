@@ -243,6 +243,8 @@
   "edited_tag": "(ред.)",
   "save_button": "Сохранить",
   "cancel_button": "Отмена",
+  "close_button": "Закрыть",
+  "copy_link": "Скопировать ссылку",
   "edit_message": "Редактировать сообщение",
   "delete_message": "Удалить сообщение",
   "delete_message_admin": "Удалить (Админ)",

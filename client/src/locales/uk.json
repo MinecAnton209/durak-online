@@ -243,6 +243,8 @@
   "edited_tag": "(ред.)",
   "save_button": "Зберегти",
   "cancel_button": "Скасувати",
+  "close_button": "Закрити",
+  "copy_link": "Копіювати посилання",
   "edit_message": "Редагувати повідомлення",
   "delete_message": "Видалити повідомлення",
   "delete_message_admin": "Видалити (Адмін)",
