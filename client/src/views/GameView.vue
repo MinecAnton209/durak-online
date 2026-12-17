@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, ref, computed, watch, onUnmounted } from 'vue';
+import { onMounted, ref, reactive, computed, watch, onUnmounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useGameStore } from '@/stores/game';
 import { useSocketStore } from '@/stores/socket';
@@ -215,7 +215,96 @@ const copyLink = () => {
 };
 
 const startGame = () => socketStore.emit('forceStartGame', { gameId: gameStore.gameId });
-const onCardClick = (card) => { if (gameStore.canPlayCard(card)) gameStore.makeMove(card); };
+const tableArea = ref(null);
+const flyingPlay = ref(null);
+const lastMyPlayAt = ref(0);
+
+const flyCard = (card, from) => {
+  if (!from || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+
+  const to = tableArea.value?.getBoundingClientRect();
+  const ghost = reactive({
+    card,
+    style: {
+      position: 'fixed',
+      left: `${from.left}px`,
+      top: `${from.top}px`,
+      // Above the table (z-20), below the bottom controls (z-30) so a flying
+      // card never covers the Take/Pass buttons.
+      zIndex: 25,
+      pointerEvents: 'none',
+      opacity: 1,
+      transition: 'all 0.45s cubic-bezier(0.22, 1, 0.36, 1)',
+    },
+  });
+  flyingPlay.value = ghost;
+
+  // Wait for the real card to appear on the table, then land exactly on it.
+  const cardId = `${card.rank}-${card.suit}`;
+  const startedAt = performance.now();
+  const land = () => {
+    const target = tableArea.value?.querySelector(`[data-card-id="${cardId}"]`)?.getBoundingClientRect();
+    if (!target && performance.now() - startedAt < 400) {
+      requestAnimationFrame(land);
+      return;
+    }
+    const width = target ? target.width : from.width;
+    const height = target ? target.height : from.height;
+    const left = target ? target.left + target.width / 2 - width / 2
+      : (to ? to.left + to.width / 2 - width / 2 : window.innerWidth / 2 - width / 2);
+    const top = target ? target.top + target.height / 2 - height / 2
+      : (to ? to.top + to.height / 2 - height / 2 : window.innerHeight / 2 - height / 2);
+    ghost.style.left = `${left}px`;
+    ghost.style.top = `${top}px`;
+    ghost.style.transform = target ? 'rotate(0deg) scale(1)' : 'rotate(5deg) scale(1.15)';
+    ghost.style.opacity = 0;
+  };
+  requestAnimationFrame(land);
+  setTimeout(() => { if (flyingPlay.value === ghost) flyingPlay.value = null; }, 1000);
+};
+
+const onCardClick = (card, event) => {
+  if (!gameStore.canPlayCard(card)) return;
+  lastMyPlayAt.value = Date.now();
+  flyCard(card, event?.currentTarget?.getBoundingClientRect());
+  gameStore.makeMove(card);
+};
+
+// A card the opponent put on the table gets the same flight, from their seat.
+watch(() => gameStore.tableCards.length, (length, previous) => {
+  if (!length || length <= (previous || 0)) return;
+  if (Date.now() - lastMyPlayAt.value < 1200) return;
+  const seat = document.querySelector('[data-opponent-seat]')?.getBoundingClientRect();
+  if (!seat) return;
+  flyCard(gameStore.tableCards[length - 1], {
+    left: seat.left + seat.width / 2 - 32,
+    top: seat.top + seat.height / 2 - 48,
+    width: 64,
+    height: 96,
+  });
+});
+const handFanStyle = (index) => {
+  const offset = index - (gameStore.myCards.length - 1) / 2;
+  return { '--rot': `${offset * 1.6}deg`, '--lift': `${Math.abs(offset) ** 2 * 0.9}px` };
+};
+// Overlap the hand just enough that every card fits on screen, so no card is
+// clipped by a scroll container and the hand stays centered.
+const handOverlap = computed(() => {
+  const count = gameStore.myCards.length;
+  if (count <= 1) return '0px';
+  const cardWidth = window.innerWidth >= 768 ? 96 : (window.innerWidth >= 640 ? 80 : 64);
+  const available = Math.min(window.innerWidth - 32, 760) - cardWidth;
+  const step = Math.min(cardWidth * 0.62, available / (count - 1));
+  return `${Math.round(step - cardWidth)}px`;
+});
+const tablePairs = computed(() => {
+  const pairs = [];
+  for (let i = 0; i < gameStore.tableCards.length; i += 2) {
+    pairs.push({ attack: gameStore.tableCards[i], defense: gameStore.tableCards[i + 1] || null });
+  }
+  return pairs;
+});
+const pairKey = (pair) => `${pair.attack.rank}-${pair.attack.suit}`;
 const onDealingFinished = () => gameStore.stopDealingAnimation();
 
 const openAddFriend = (nickname) => {
@@ -370,9 +459,11 @@ const addBot = () => {
                 :class="p.id === gameStore.hostId
                   ? 'border-primary/60 bg-primary/15 text-primary'
                   : (p.isBot ? 'border-cyan-400/30 bg-cyan-400/10 text-cyan-300' : 'border-white/15 bg-white/5 text-white')">
-                <span v-if="p.isBot" aria-hidden="true">🤖</span>
-                <span v-else>{{ p.name[0] }}</span>
-                <span v-if="p.id === gameStore.hostId" class="absolute -right-1 -top-1 text-[11px]" aria-hidden="true">👑</span>
+                <span>{{ p.name[0] }}</span>
+                <svg v-if="p.id === gameStore.hostId" class="absolute -right-1 -top-1 h-4 w-4 text-primary"
+                  viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path d="M3 8l4 4 5-6 5 6 4-4-2 11H5L3 8z" />
+                </svg>
                 <span v-if="p.id === gameStore.playerId"
                   class="absolute -bottom-1 left-1/2 -translate-x-1/2 rounded-full bg-primary px-1.5 text-[8px] font-bold uppercase text-on-primary">
                   {{ $t('you_label') }}
@@ -512,9 +603,7 @@ const addBot = () => {
               <div class="flex min-w-0 items-center gap-2.5">
                 <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border text-sm font-bold"
                   :class="p.id === gameStore.hostId ? 'border-primary/30 bg-primary/20 text-primary' : (p.isBot ? 'border-cyan-500/20 bg-cyan-500/10 text-cyan-400' : 'border-white/10 bg-white/5 text-white')">
-                  <span v-if="p.isBot">🤖</span>
-                  <span v-else-if="p.id === gameStore.hostId">👑</span>
-                  <span v-else>{{ p.name[0] }}</span>
+                  <span>{{ p.name[0] }}</span>
                 </div>
                 <div class="flex min-w-0 flex-col">
                   <div class="flex items-center gap-1.5">
@@ -523,7 +612,7 @@ const addBot = () => {
                     <svg v-if="p.isVerified" class="h-3 w-3 shrink-0 text-blue-400" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                       <path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
                     </svg>
-                    <span v-if="p.streak > 3" class="shrink-0 rounded border border-orange-500/20 bg-orange-500/10 px-1 text-[10px] font-bold text-orange-500">🔥{{ p.streak }}</span>
+                    <span v-if="p.streak > 3" class="shrink-0 rounded border border-amber-400/20 bg-amber-400/10 px-1 text-[10px] font-bold text-amber-400">{{ p.streak }}×</span>
                   </div>
                   <div class="flex items-center gap-1.5">
                     <span v-if="p.id === gameStore.playerId" class="text-[10px] text-primary">{{ $t('you_label') }}</span>
@@ -562,54 +651,51 @@ const addBot = () => {
     </div>
 
     <div v-else class="flex flex-col h-full w-full relative">
+      <div class="pointer-events-none absolute inset-0 z-0 shadow-[inset_0_0_120px_rgba(0,0,0,0.45)]"></div>
 
-      <div v-if="gameStore.turnDeadline" class="w-full h-2 absolute top-0 left-0 z-0 pointer-events-none group">
-        <div
-          class="absolute top-3 left-1/2 -translate-x-1/2 text-[10px] font-bold opacity-0 group-hover:opacity-100 transition-opacity"
-          :class="isTimerMine ? 'text-emerald-400' : 'text-blue-400'">
-          {{ isTimerMine ? $t('your_time') : $t('opponent_time') }}
-        </div>
-
-        <div class="h-full transition-all duration-100 ease-linear shadow-[0_0_20px_currentColor]" :class="{
-          'bg-emerald-500/60 shadow-emerald-500/40': isTimerMine && timerProgress > 50,
-          'bg-amber-500/60 shadow-amber-500/40': isTimerMine && timerProgress <= 50 && timerProgress > 20,
-          'bg-rose-500/60 shadow-rose-500/40': isTimerMine && timerProgress <= 20,
-          'bg-blue-400/30 shadow-blue-400/10': !isTimerMine
+      <div v-if="gameStore.turnDeadline" class="absolute left-0 top-0 z-10 h-1.5 w-full pointer-events-none">
+        <div class="h-full rounded-r-full transition-all duration-100 ease-linear" :class="{
+          'bg-emerald-400': isTimerMine && timerProgress > 50,
+          'bg-amber-400': isTimerMine && timerProgress <= 50 && timerProgress > 20,
+          'bg-rose-400': isTimerMine && timerProgress <= 20,
+          'bg-blue-400/50': !isTimerMine
         }" :style="{ width: timerProgress + '%' }">
         </div>
       </div>
 
       <DealingAnimation v-if="gameStore.isDealing" :trump-card="gameStore.trumpCard" @finished="onDealingFinished" />
 
-      <div class="grid grid-rows-[auto_1fr_auto] h-full w-full transition-opacity duration-700 pb-safe"
+      <div class="grid grid-rows-[auto_1fr_auto] h-full w-full transition-opacity duration-300 pb-safe"
         :class="gameStore.isDealing ? 'opacity-0 pointer-events-none' : 'opacity-100'">
 
         <div class="w-full px-2 pt-2 pb-1 shrink-0 flex items-start" :class="opponentsGridClass">
-          <div v-for="(opp, oppIdx) in opponents" :key="opp.id"
+          <div v-for="(opp, oppIdx) in opponents" :key="opp.id" data-opponent-seat
             class="flex flex-col items-center relative group transition-all min-w-[4rem] md:min-w-[6rem]">
             <div
               class="w-10 h-10 md:w-16 md:h-16 rounded-full flex items-center justify-center text-white font-bold text-sm md:text-xl border-2 md:border-4 transition-all z-10 bg-surface shadow-md relative"
-              :class="{ 'border-primary shadow-[0_0_15px_rgba(0,191,165,0.6)] scale-110': opp.id === gameStore.turnPlayerId, 'border-white/10': opp.id !== gameStore.turnPlayerId, 'opacity-50 grayscale': gameStore.disconnectedPlayers[opp.id] }">
+              :class="{ 'border-primary ring-2 ring-primary/50 ring-offset-2 ring-offset-background scale-105': opp.id === gameStore.turnPlayerId, 'border-white/10': opp.id !== gameStore.turnPlayerId, 'opacity-50 grayscale': gameStore.disconnectedPlayers[opp.id] }">
               {{ opp.name[0] }}
-              <div v-if="gameStore.disconnectedPlayers[opp.id]"
-                class="absolute inset-0 bg-black/50 rounded-full flex items-center justify-center text-2xl animate-pulse">
-                ⏳</div>
-              <div v-if="gameStore.attackerId === opp.id"
-                class="absolute -bottom-1 -right-1 text-base md:text-2xl drop-shadow-md animate-bounce z-20">⚔️</div>
-              <div v-if="gameStore.defenderId === opp.id"
-                class="absolute -bottom-1 -right-1 text-base md:text-2xl drop-shadow-md animate-pulse z-20">🛡️</div>
+              <svg v-if="gameStore.attackerId === opp.id"
+                class="absolute -bottom-1 -right-1 z-20 h-4 w-4 text-amber-400 md:h-5 md:w-5" viewBox="0 0 24 24"
+                fill="currentColor" aria-hidden="true">
+                <path d="M18.5 2.5 21.5 5.5 11 16l-3-3L18.5 2.5zM7 14l3 3-5 5-3-3 5-5z" />
+              </svg>
+              <svg v-if="gameStore.defenderId === opp.id"
+                class="absolute -bottom-1 -right-1 z-20 h-4 w-4 text-sky-300 md:h-5 md:w-5" viewBox="0 0 24 24"
+                fill="currentColor" aria-hidden="true">
+                <path d="M12 2l8 3v7c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V5l8-3z" />
+              </svg>
             </div>
-            <div
-              class="mt-1 bg-black/40 px-1.5 py-0.5 rounded-full backdrop-blur-sm w-full flex justify-center max-w-full z-30">
+            <div class="mt-1 flex w-full max-w-full justify-center rounded-full bg-black/50 px-1.5 py-0.5 z-30">
               <p class="text-white text-[10px] md:text-xs font-medium truncate text-center leading-tight flex-1">{{
                 opp.name }}</p>
-              <span v-if="gameStore.disconnectedPlayers[opp.id]" class="text-orange-400 font-bold text-xs ml-1">{{
+              <span v-if="gameStore.disconnectedPlayers[opp.id]" class="ml-1 text-xs font-bold text-white/60">{{
                 gameStore.disconnectedPlayers[opp.id] }}</span>
               <svg v-if="opp.isVerified" class="w-3 h-3 text-blue-400 shrink-0" viewBox="0 0 24 24" fill="currentColor">
                 <path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
               </svg>
-              <span v-if="opp.streak > 3" class="text-[10px] text-orange-500 font-bold shrink-0">🔥{{ opp.streak
-                }}</span>
+              <span v-if="opp.streak > 3" class="shrink-0 text-[10px] font-bold text-amber-400/90">{{ opp.streak
+                }}×</span>
             </div>
             <transition-group tag="div" name="opp-cards"
               class="flex justify-center items-end relative w-full h-16 md:h-20 -mt-2">
@@ -623,58 +709,74 @@ const addBot = () => {
           </div>
         </div>
 
-        <div class="relative w-full flex items-center justify-center min-h-0">
+        <div class="relative flex min-h-0 w-full items-center justify-center">
           <div
-            class="absolute left-2 top-1/2 -translate-y-1/2 flex items-center z-0 scale-[0.6] md:scale-100 origin-left">
+            class="absolute bottom-4 left-3 z-10 flex origin-bottom-left scale-[0.6] items-center md:bottom-8 md:left-8 md:scale-100">
             <Card v-if="gameStore.trumpCard" :rank="gameStore.trumpCard.rank" :suit="gameStore.trumpCard.suit"
-              class="rotate-90 translate-x-12 opacity-100 z-0" />
+              class="z-0 rotate-90 translate-x-12 opacity-100" />
             <div v-if="gameStore.deckCount > 0" class="relative z-10">
-              <Card :is-back="true" class="shadow-xl" card-style="default" />
+              <div class="absolute left-2 top-2 h-full w-full rounded-lg border border-black/30 bg-slate-800 md:rounded-xl"></div>
+              <div class="absolute left-1 top-1 h-full w-full rounded-lg border border-black/30 bg-slate-700 md:rounded-xl"></div>
+              <Card :is-back="true" class="relative shadow-xl" card-style="default" />
               <div
-                class="absolute -bottom-6 left-1/2 -translate-x-1/2 text-white font-bold bg-black/60 px-2 rounded text-xs border border-white/10">
-                {{ gameStore.deckCount }}</div>
+                class="absolute -bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-white/10 bg-black/70 px-2 py-0.5 text-[10px] font-bold text-white">
+                <transition name="count" mode="out-in">
+                  <span :key="gameStore.deckCount" class="inline-block">{{ gameStore.deckCount }}</span>
+                </transition>
+              </div>
             </div>
             <div v-else
-              class="absolute left-0 text-white/30 font-bold border-2 border-dashed border-white/10 w-20 h-28 rounded-xl flex items-center justify-center z-0">
+              class="absolute left-0 z-0 flex h-28 w-20 items-center justify-center rounded-xl border-2 border-dashed border-white/10 font-bold text-white/30">
               0</div>
           </div>
-          <div
-            class="flex flex-wrap justify-center items-center content-center gap-2 md:gap-4 px-8 md:px-32 w-full h-full max-w-4xl gap-y-6 overflow-auto">
-            <div v-for="(card, i) in gameStore.tableCards" :key="`${card.rank}-${card.suit}-${i}`"
-              class="relative transition-all duration-300 transform scale-[0.85] sm:scale-100"
-              :class="{ 'z-0 ml-1 md:ml-2': i % 2 === 0, 'z-10 -ml-10 md:-ml-16 -mt-4 md:-mt-8 rotate-6 shadow-xl': i % 2 !== 0 }">
-              <Card :rank="card.rank" :suit="card.suit" />
-            </div>
+
+          <div ref="tableArea"
+            class="relative z-20 flex h-full w-full max-w-4xl flex-wrap content-center items-center justify-center gap-3 gap-y-8 overflow-auto px-12 py-6 md:gap-6 md:px-40">
+            <TransitionGroup name="table">
+              <div v-for="pair in tablePairs" :key="pairKey(pair)" class="relative"
+                :class="pair.defense ? 'mr-8 md:mr-14' : ''">
+                <div :data-card-id="`${pair.attack.rank}-${pair.attack.suit}`">
+                  <Card :rank="pair.attack.rank" :suit="pair.attack.suit" class="shadow-xl" />
+                </div>
+                <div v-if="pair.defense" class="absolute -right-6 top-4 md:-right-8 md:top-6"
+                  :data-card-id="`${pair.defense.rank}-${pair.defense.suit}`">
+                  <Card :rank="pair.defense.rank" :suit="pair.defense.suit" class="shadow-lg" />
+                </div>
+              </div>
+            </TransitionGroup>
           </div>
         </div>
 
         <div class="shrink-0 flex flex-col items-center w-full pb-2 md:pb-4 gap-1 relative z-30">
           <div class="mb-1">
-            <div v-if="!gameStore.canPass && !gameStore.canTake"
-              class="px-3 py-1 bg-black/60 backdrop-blur text-white/90 rounded-full text-xs md:text-sm border border-white/10 animate-pulse">
-              <span v-if="!gameStore.isMyTurn">{{ gameStore.isAttacker ? $t('status_waiting') :
-                $t('status_opponent_turn') }}</span>
-              <span v-else class="text-primary font-bold">{{ gameStore.isAttacker ? $t('status_your_turn') :
-                $t('status_defend') }}</span>
-            </div>
+            <transition name="fade" mode="out-in">
+              <div v-if="!gameStore.canPass && !gameStore.canTake"
+                class="flex items-center gap-2 rounded-full border border-white/10 bg-black/50 px-4 py-1.5 text-xs text-white/90 md:text-sm"
+                :key="gameStore.isMyTurn ? 'mine' : 'theirs'">
+                <span class="h-2 w-2 shrink-0 rounded-full" :class="gameStore.isMyTurn ? 'bg-primary' : 'bg-white/40'"></span>
+                <span v-if="!gameStore.isMyTurn">{{ gameStore.isAttacker ? $t('status_waiting') :
+                  $t('status_opponent_turn') }}</span>
+                <span v-else class="text-primary font-bold">{{ gameStore.isAttacker ? $t('status_your_turn') :
+                  $t('status_defend') }}</span>
+              </div>
+            </transition>
           </div>
-          <div class="flex gap-4 w-full px-4 justify-center pointer-events-none h-0 relative z-20">
-            <div class="absolute bottom-4 flex gap-4 pointer-events-auto">
+          <div v-if="gameStore.canPass || gameStore.canTake"
+            class="relative z-20 mb-1 flex w-full justify-center gap-3 px-4">
               <transition name="pop"><button v-if="gameStore.canPass" @click="gameStore.passTurn"
-                  class="px-6 py-2 bg-slate-600 text-white rounded-xl font-bold shadow-[0_0_15px_rgba(0,0,0,0.5)] active:scale-95 border-2 border-slate-400 text-sm md:text-base">{{
+                  class="min-h-11 rounded-xl border border-white/15 bg-white/10 px-6 py-2 text-sm font-semibold text-white transition hover:bg-white/20 active:scale-95 md:text-base">{{
                     $t('btn_pass') }}</button></transition>
               <transition name="pop"><button v-if="gameStore.canTake" @click="gameStore.takeCards"
-                  class="px-6 py-2 bg-red-500 text-white rounded-xl font-bold shadow-[0_0_15px_rgba(0,0,0,0.5)] active:scale-95 border-2 border-red-300 text-sm md:text-base">{{
+                  class="min-h-11 rounded-xl border border-error/40 bg-error/80 px-6 py-2 text-sm font-semibold text-white transition hover:bg-error active:scale-95 md:text-base">{{
                     $t('btn_take') }}</button></transition>
-            </div>
           </div>
-          <div class="w-full overflow-x-auto overflow-y-visible px-4 pb-2 pt-8 no-scrollbar touch-pan-x">
-            <div class="flex justify-center min-w-max mx-auto px-4"
-              :class="gameStore.myCards.length > 5 ? '-space-x-8 sm:-space-x-12' : '-space-x-4 sm:-space-x-8'">
+          <div class="w-full px-4 pb-2 pt-8">
+            <div class="flex justify-center">
               <transition-group name="hand">
                 <div v-for="(card, index) in gameStore.myCards" :key="`${card.rank}-${card.suit}`"
-                  class="transition-all duration-300 transform origin-bottom cursor-pointer relative hover:-translate-y-4 hover:!z-50 hover:scale-110"
-                  :style="{ zIndex: index }" @click="onCardClick(card)">
+                  class="hand-card relative origin-bottom cursor-pointer"
+                  :style="{ zIndex: Math.min(index, 19), marginLeft: index ? handOverlap : '0px', ...handFanStyle(index) }"
+                  @click="onCardClick(card, $event)">
                   <Card :rank="card.rank" :suit="card.suit" :is-playable="gameStore.canPlayCard(card)"
                     :class="{ 'brightness-50 grayscale-[0.5]': !gameStore.canPlayCard(card) && gameStore.isMyTurn }" />
                 </div>
@@ -689,6 +791,9 @@ const addBot = () => {
     <GameChat />
     <MusicPlayer />
     <FriendsModal :is-open="isFriendsOpen" :initial-tab="friendsModalTab" @close="isFriendsOpen = false" />
+    <div v-if="flyingPlay" class="pointer-events-none" :style="flyingPlay.style">
+      <Card :rank="flyingPlay.card.rank" :suit="flyingPlay.card.suit" />
+    </div>
   </div>
 </template>
 
@@ -718,24 +823,88 @@ const addBot = () => {
   scrollbar-width: none;
 }
 
-.hand-enter-active,
+.hand-card {
+  transform: rotate(var(--rot, 0deg)) translateY(var(--lift, 0px));
+  transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.hand-card:hover {
+  transform: rotate(0deg) translateY(-24px) scale(1.08);
+  z-index: 50;
+}
+
+.hand-enter-active {
+  transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.25s;
+}
+
 .hand-leave-active {
-  transition: all 0.4s ease;
+  position: absolute;
+  transition: transform 0.3s ease-in, opacity 0.25s;
 }
 
 .hand-enter-from {
   opacity: 0;
-  transform: translateY(100px);
+  transform: translateY(60px) scale(0.8);
 }
 
 .hand-leave-to {
   opacity: 0;
-  transform: translateY(-100px);
+  transform: translateY(-30px) scale(0.7);
 }
 
 .hand-move {
-  transition: transform 0.4s ease;
-  position: relative;
+  transition: transform 0.35s ease;
+}
+
+.table-enter-active {
+  transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.25s;
+}
+
+.table-leave-active {
+  position: absolute;
+  transition: transform 0.3s ease-in, opacity 0.25s;
+}
+
+/* No translate here: the card's center must not move while the played-card
+   ghost is measuring it, or the ghost lands off target. */
+.table-enter-from {
+  opacity: 0;
+  transform: scale(0.8) rotate(-4deg);
+}
+
+.table-leave-to {
+  opacity: 0;
+  transform: translateY(-18px) scale(0.8);
+}
+
+.table-move {
+  transition: transform 0.3s ease;
+}
+
+.fade-enter-active,
+.fade-leave-active {
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.fade-enter-from,
+.fade-leave-to {
+  opacity: 0;
+  transform: translateY(4px);
+}
+
+.count-enter-active,
+.count-leave-active {
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.count-enter-from {
+  opacity: 0;
+  transform: translateY(-6px);
+}
+
+.count-leave-to {
+  opacity: 0;
+  transform: translateY(6px);
 }
 
 .pop-enter-active {

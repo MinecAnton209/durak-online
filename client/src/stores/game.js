@@ -24,6 +24,7 @@ export const useGameStore = defineStore('game', () => {
   const gameStatus = ref('lobby');
   const isDealing = ref(false);
   const dealEndsAt = ref(null);
+  const dealtFor = ref(null);
 
   const tableCards = ref([]);
   const myCards = ref([]);
@@ -186,7 +187,8 @@ export const useGameStore = defineStore('game', () => {
 
       // Play the deal animation from the server's deal window — covers first deal
       // (lobby→playing) and rematches where we're already in 'playing' status.
-      if (!isReconnecting.value && !state.winner && dealEndsAt.value && Date.now() < dealEndsAt.value) {
+      if (!isReconnecting.value && !state.winner && dealEndsAt.value && Date.now() < dealEndsAt.value && dealtFor.value !== dealEndsAt.value) {
+        dealtFor.value = dealEndsAt.value;
         isDealing.value = true;
       }
       isReconnecting.value = false;
@@ -249,17 +251,11 @@ export const useGameStore = defineStore('game', () => {
     players.value = []; settings.value = {}; disconnectedPlayers.value = {};
     gameStatus.value = 'lobby'; tableCards.value = []; myCards.value = [];
     winnerData.value = null; rematchStatus.value = null; isMyTurn.value = false;
-    isReconnecting.value = false; turnDeadline.value = null;
+    isReconnecting.value = false; turnDeadline.value = null; dealtFor.value = null;
   }
 
   function stopDealingAnimation() {
-    // Honor the server's deal window: if it hasn't elapsed, keep the overlay up.
-    if (dealEndsAt.value && Date.now() < dealEndsAt.value) {
-      const remaining = dealEndsAt.value - Date.now();
-      setTimeout(() => { isDealing.value = false; }, remaining);
-    } else {
-      isDealing.value = false;
-    }
+    isDealing.value = false;
   }
 
   function createLobby(lobbySettings) {
