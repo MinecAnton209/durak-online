@@ -67,18 +67,18 @@ export default defineConfig({
     allowedHosts: ['durak.minecanton209.pp.ua'],
     proxy: {
       '/socket.io': {
-        target: 'http://localhost:3000',
+        target: 'http://localhost:4093',
         ws: true,
         changeOrigin: true
       },
       '/api': {
-        target: 'http://localhost:3000',
+        target: 'http://localhost:4093',
         changeOrigin: true
       },
-      '/login': 'http://localhost:3000',
-      '/logout': 'http://localhost:3000',
-      '/check-session': 'http://localhost:3000',
-      '/update-settings': 'http://localhost:3000',
+      '/login': 'http://localhost:4093',
+      '/logout': 'http://localhost:4093',
+      '/check-session': 'http://localhost:4093',
+      '/update-settings': 'http://localhost:4093',
     }
   }
 })
